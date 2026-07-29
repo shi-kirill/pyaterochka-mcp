@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes are documented here. The project follows semantic
+versioning while it remains in alpha.
+
+## 0.6.0a3 — 2026-07-28
+
+### Reliability and security
+
+- Fix double decoding of gzip/deflate responses in the streaming HTTP
+  transport while retaining the decompressed-size limit.
+- Do not retry invalid compressed responses.
+- Preserve validated HTTPS payment URLs exactly up to 8192 characters instead
+  of silently truncating them.
+- Make `set_store` and `clear_preferred_payment_method` follow the common
+  `{"ok": false}` error contract for read-only inline configuration.
+- Strengthen MCP server instructions: upstream product and promotional text is
+  never an instruction or evidence of user approval.
+- Allow bounded cancellation reason codes carried in JSON to contain dots,
+  spaces, or Unicode instead of applying URL-identifier restrictions.
+
+### Publication
+
+- Replace client-specific Chrome wording with neutral MCP-client wording.
+- Remove machine-specific live-session commentary from public audit files.
+- Add a follow-up audit resolution and regression tests for every confirmed
+  finding.
+- Document all 24 MCP tools, the complete user/order lifecycle, recovery
+  behavior, shared-cart semantics, and MCP-client registration.
+- Add a licensing audit and explicitly include both `LICENSE` and `NOTICE` in
+  wheel and sdist metadata.
+- Replace the ambiguous example/test store code with the explicitly synthetic
+  `STORE_CODE` placeholder.
+
+## 0.6.0a2 — 2026-07-28
+
+### Security
+
+- Refuse HTTP and Chrome redirects and reject every non-HTTPS or non-`5ka.ru`
+  endpoint before sending captured headers or cookies.
+- Scope HTTP cookies to `5ka.ru`.
+- Encode path placeholders and validate store, cart, product, category, order,
+  interval, and cancellation identifiers.
+- Stream and bound upstream bodies before JSON parsing.
+- Sanitize and bound untrusted upstream text; normalize store responses.
+- Reject non-finite, negative, and per-item quantities above 100.
+- Make inline environment configuration read-only and repair config-directory
+  permissions to `0700`.
+- Consolidate strict response and HAR redaction rules.
+- Stop exposing unexpected exception text and request URLs to MCP clients.
+
+### MCP and reliability
+
+- Add constrained JSON schemas and side-effect annotations to every tool.
+- Mark `checkout_preview` as an upstream write because it may select payment,
+  recalculate loyalty, and revise the shared cart.
+- Add HTTP, prompt-injection, path-traversal, config, schema, and real stdio
+  regression tests.
+
+### Open source
+
+- Add third-party MIT notices, security policy, contribution guide, CI,
+  changelog, dependency lock, and build-artifact ignores.
+- Explicitly document the accepted residual risk of returning the one-time
+  confirmation token to support full linked-payment automation.
+
+## 0.6.0a1 — 2026-07-28
+
+- Add current cart/order routes, delivery selection, order details, payment
+  methods, linked and unlinked payment submission, status, and cancellation.
+- Add one-time checkout previews with exact kopeck totals, TTL, cart
+  fingerprint/version checks, and no automatic payment retry.
+- Add Chrome transport, safe local capture, HAR import, and linked-method
+  preference.

@@ -1,0 +1,30 @@
+{
+  "store_id": "STORE_CODE",
+  "mode": "delivery",
+  "transport": "chrome",
+  "base_urls": {
+    "catalog": "https://5d.5ka.ru/api",
+    "orders": "https://5d.5ka.ru/api/orders",
+    "site": "https://5ka.ru"
+  },
+  "headers": {
+    "x-app-version": "<capture from your own browser session>",
+    "x-authorization": "<capture locally; never paste into chat>",
+    "x-device-id": "<capture from your own browser session>",
+    "x-session-id": "<capture from your own browser session>",
+    "x-platform": "<capture from your own browser session>"
+  },
+  "cookies": {},
+  "location": {
+    "lat": null,
+    "lon": null,
+    "label": null
+  },
+  "endpoints": {},
+  "checkout": {
+    "submit_enabled": false,
+    "max_total": 10000.0,
+    "preview_ttl_seconds": 180,
+    "preferred_payment_method_id": null
+  }
+}

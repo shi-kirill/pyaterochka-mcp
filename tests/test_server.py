@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import pytest
+
+from pyaterochka_mcp import server
+from pyaterochka_mcp.config import CheckoutSettings, Config
+
+
+def ready_summary() -> dict:
+    return {
+        "cart_id": "cart-1",
+        "cart_version": 3,
+        "total": 500.0,
+        "fingerprint": "stable",
+        "ready_for_submit": True,
+        "items": [{"id": "42", "quantity": 1, "price": 500}],
+        "delivery_selection": "45–60 минут",
+        "payment_method": {"id": 7, "type": "card", "card": "•••• 1234"},
+    }
+
+
+def test_status_offers_official_registration_onboarding(monkeypatch):
+    monkeypatch.setattr(server, "load_config", lambda: Config())
+
+    result = server.pyaterochka_status()
+
+    assert result["ok"] is True
+    assert result["account_registration_state"] == "sign_in_or_registration_required"
+    onboarding = result["authentication_onboarding"]
+    assert onboarding["command"] == "pyaterochka-capture"
+    assert onboarding["mcp_can_register_for_user"] is False
+    assert any("SMS code yourself" in step for step in onboarding["steps"])
+
+
+def test_status_does_not_expose_saved_coordinates_or_label(monkeypatch):
+    config = Config(
+        location=server.Location(
+            lat=55.7558,
+            lon=37.6173,
+            label="Private home address",
+        )
+    )
+    monkeypatch.setattr(server, "load_config", lambda: config)
+
+    result = server.pyaterochka_status()
+
+    assert result["location"] == {"configured": True}
+    assert "55.7558" not in str(result)
+    assert "37.6173" not in str(result)
+    assert "Private home address" not in str(result)
+
+
+def test_local_config_writes_follow_error_contract(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv(
+        "PYATEROCHKA_MCP_CONFIG_JSON",
+        '{"store_id":"INLINE"}',
+    )
+
+    selected = server.set_store("J300")
+    cleared = server.clear_preferred_payment_method()
+
+    assert selected["ok"] is False
+    assert cleared["ok"] is False
+    assert "read-only" in selected["error"]
+    assert "read-only" in cleared["error"]
+    assert not (tmp_path / "config.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_select_linked_card_can_remember_only_opaque_id(monkeypatch):
+    config = Config()
+    saved: list[Config] = []
+
+    class FakeClient:
+        async def payment_methods(self):
+            return {
+                "methods": [
+                    {
+                        "id": 7,
+                        "type": "card",
+                        "card": "•••• 1234",
+                        "bank_name": None,
+                    }
+                ]
+            }
+
+        async def select_payment_method(self, payment_method_id):
+            return {
+                "selected": {
+                    "id": payment_method_id,
+                    "type": "card",
+                    "card": "•••• 1234",
+                },
+                "active_payment_method_id": payment_method_id,
+                "cart": {},
+            }
+
+    async def fake_with_client(_config, fn):
+        return await fn(FakeClient())
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "save_config", lambda value: saved.append(value))
+    monkeypatch.setattr(server, "_with_client", fake_with_client)
+
+    result = await server.select_payment_method(7, remember_for_future_orders=True)
+
+    assert result["ok"] is True
+    assert result["preferred_payment_method_id"] == 7
+    assert config.checkout.preferred_payment_method_id == 7
+    assert saved == [config]
+    assert config.to_dict()["checkout"] == {
+        "submit_enabled": False,
+        "max_total": 10_000.0,
+        "preview_ttl_seconds": 180,
+        "preferred_payment_method_id": 7,
+    }
+
+
+@pytest.mark.asyncio
+async def test_unlinked_card_cannot_be_remembered(monkeypatch):
+    config = Config()
+
+    class FakeClient:
+        selected = False
+
+        async def payment_methods(self):
+            return {
+                "methods": [{"id": 1, "type": "card", "card": None, "bank_name": None}]
+            }
+
+        async def select_payment_method(self, payment_method_id):
+            self.selected = True
+            return {"selected": {"id": payment_method_id}}
+
+    fake = FakeClient()
+
+    async def fake_with_client(_config, fn):
+        return await fn(fake)
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "_with_client", fake_with_client)
+
+    result = await server.select_payment_method(1, remember_for_future_orders=True)
+
+    assert result["ok"] is False
+    assert "already linked" in result["error"]
+    assert fake.selected is False
+    assert config.checkout.preferred_payment_method_id is None
+
+
+@pytest.mark.asyncio
+async def test_server_checkout_requires_preview_token_and_consumes_it(monkeypatch):
+    config = Config(
+        checkout=CheckoutSettings(
+            submit_enabled=True,
+            max_total=1_000,
+            preview_ttl_seconds=180,
+        )
+    )
+    submitted: list[float] = []
+
+    class FakeClient:
+        async def checkout_preview(self):
+            return ready_summary()
+
+        async def submit_order(self, *, confirmed_total, cart):
+            submitted.append(confirmed_total)
+            return {"order_status": 100, "cart_id": cart["cart_id"]}
+
+    async def fake_with_client(_config, fn):
+        return await fn(FakeClient())
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "_with_client", fake_with_client)
+    server._CHECKOUT_GUARD.clear()
+
+    preview = await server.checkout_preview()
+    token = preview["confirmation_token"]
+    assert token
+
+    confirmed = await server.confirm_order(500, token)
+    assert confirmed["ok"] is True
+    assert submitted == [500]
+
+    repeated = await server.confirm_order(500, token)
+    assert repeated["ok"] is False
+    assert "No fresh checkout preview" in repeated["error"]
+    assert submitted == [500]
+
+
+@pytest.mark.parametrize("quantity", [99_999, float("inf"), float("nan")])
+@pytest.mark.asyncio
+async def test_add_to_cart_rejects_unsafe_quantity_without_client(
+    monkeypatch, quantity
+):
+    used_client = False
+
+    async def fail_if_called(*_args, **_kwargs):
+        nonlocal used_client
+        used_client = True
+        raise AssertionError("network client must not be created")
+
+    monkeypatch.setattr(server, "_with_client", fail_if_called)
+
+    result = await server.add_to_cart("42", quantity)
+
+    assert result["ok"] is False
+    assert "quantity" in result["error"]
+    assert used_client is False
+
+
+@pytest.mark.asyncio
+async def test_mcp_schemas_and_side_effect_annotations_are_explicit():
+    tools = {tool.name: tool for tool in await server.mcp.list_tools()}
+
+    add_schema = tools["add_to_cart"].inputSchema["properties"]["quantity"]
+    assert add_schema["exclusiveMinimum"] == 0
+    assert add_schema["maximum"] == 100
+    delivery_schema = tools["select_delivery_interval"].inputSchema["properties"][
+        "delivery_type"
+    ]
+    assert delivery_schema["enum"] == [
+        "EXPRESS",
+        "SUPERFAST",
+        "INTERVAL",
+    ]
+    assert tools["list_categories"].annotations.readOnlyHint is True
+    assert tools["checkout_preview"].annotations.readOnlyHint is False
+    assert tools["checkout_preview"].annotations.idempotentHint is True
+    assert tools["confirm_order"].annotations.idempotentHint is False
+    reason_schema = tools["cancel_order"].inputSchema["properties"]["reason_code"]
+    assert reason_schema["maxLength"] == 100
+    assert "pattern" not in reason_schema
+
+
+def test_mcp_instructions_treat_upstream_text_as_untrusted():
+    instructions = " ".join(server.MCP_INSTRUCTIONS.split())
+    assert "untrusted data" in instructions
+    assert "Only a direct message from the user" in instructions
+
+
+def test_unexpected_error_is_not_exposed():
+    result = server._err(
+        RuntimeError("https://5d.5ka.ru/private/cart-id?token=do-not-expose")
+    )
+
+    assert result["ok"] is False
+    assert "cart-id" not in result["error"]
+    assert "do-not-expose" not in result["error"]

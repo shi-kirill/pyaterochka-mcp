@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import json
+import stat
+
+import pytest
+
+from pyaterochka_mcp.config import CheckoutSettings, Config, load_config, save_config
+from pyaterochka_mcp.errors import PyaterochkaConfigError
+
+
+def test_config_is_owner_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(tmp_path))
+    config = Config(
+        store_id="STORE_CODE",
+        transport="chrome",
+        cookies={"session": "secret"},
+        checkout=CheckoutSettings(preferred_payment_method_id=7),
+    )
+    path = save_config(config)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    loaded = load_config()
+    assert loaded.store_id == "STORE_CODE"
+    assert loaded.transport == "chrome"
+    assert loaded.cookies == {"session": "secret"}
+    assert loaded.checkout.preferred_payment_method_id == 7
+    assert not list(tmp_path.glob(".config.*"))
+
+
+def test_existing_config_directory_permissions_are_repaired(monkeypatch, tmp_path):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir(mode=0o755)
+    config_dir.chmod(0o755)
+    monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(config_dir))
+
+    save_config(Config(store_id="STORE_CODE"))
+
+    assert stat.S_IMODE(config_dir.stat().st_mode) == 0o700
+
+
+def test_inline_config_cannot_overwrite_disk_config(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(tmp_path))
+    disk_config = Config(
+        store_id="STORE_CODE",
+        cookies={"session": "real-session"},
+    )
+    path = save_config(disk_config)
+    before = path.read_bytes()
+
+    monkeypatch.setenv(
+        "PYATEROCHKA_MCP_CONFIG_JSON",
+        json.dumps({"store_id": "INLINE"}),
+    )
+    inline = load_config()
+    inline.store_id = "CHANGED"
+
+    assert inline.source == "inline"
+    with pytest.raises(PyaterochkaConfigError, match="read-only"):
+        save_config(inline)
+    assert path.read_bytes() == before
+
+
+def test_unknown_transport_falls_back_to_http():
+    assert Config.from_dict({"transport": "unknown"}).transport == "http"
