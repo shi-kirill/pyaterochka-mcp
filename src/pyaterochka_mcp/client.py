@@ -33,7 +33,7 @@ from .security import (
 
 DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
-    "User-Agent": "pyaterochka-mcp/0.6.0a3 (unofficial local client)",
+    "User-Agent": "pyaterochka-mcp/0.6.0a4 (unofficial local client)",
     "Referer": "https://5ka.ru/",
 }
 
@@ -41,6 +41,8 @@ MAX_JSON_BYTES = 2_000_000
 _CART_WRITE_LOCK = asyncio.Lock()
 CATALOG_ENDPOINTS = {
     "find_store",
+    "address_suggest",
+    "address_geocode",
     "categories",
     "search",
     "category_products",
@@ -293,6 +295,192 @@ def current_cart_id(raw: Any) -> str | None:
             if value is not None:
                 return str(value)
     return None
+
+
+def _component_kind(component: dict[str, Any]) -> str:
+    value = component.get("kind")
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return str(value or "").upper()
+
+
+def _address_details(components: list[Any]) -> dict[str, str]:
+    grouped: dict[str, list[str]] = {}
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        kind = _component_kind(component)
+        name = sanitize_external_text(component.get("name"), max_length=200)
+        if kind and name:
+            grouped.setdefault(kind, []).append(name)
+
+    def joined(*kinds: str) -> str:
+        values: list[str] = []
+        for kind in kinds:
+            for value in grouped.get(kind, []):
+                if value not in values:
+                    values.append(value)
+        return ", ".join(values)
+
+    return {
+        "house": joined("HOUSE"),
+        "street": joined("STREET", "DISTRICT"),
+        "flat": joined("APARTMENT"),
+        "entrance": joined("ENTRANCE"),
+        "floor": joined("LEVEL"),
+        "city": joined("LOCALITY"),
+        "region": joined("PROVINCE", "REGION"),
+        "country": joined("COUNTRY"),
+    }
+
+
+def normalize_address_suggestions(raw: Any, *, limit: int) -> list[dict[str, Any]]:
+    root = raw if isinstance(raw, dict) else {}
+    source = root.get("results") if isinstance(root.get("results"), list) else []
+    suggestions: list[dict[str, Any]] = []
+    for item in source[:limit]:
+        if not isinstance(item, dict):
+            continue
+        address = item.get("address") if isinstance(item.get("address"), dict) else {}
+        components = (
+            address.get("component")
+            if isinstance(address.get("component"), list)
+            else []
+        )
+        details = _address_details(components)
+        local = ", ".join(
+            value for value in (details["street"], details["house"]) if value
+        )
+        area = ", ".join(
+            value
+            for value in (
+                details["country"],
+                details["region"],
+                details["city"],
+            )
+            if value
+        )
+        display = sanitize_external_text(
+            address.get("formatted") or local,
+            max_length=500,
+        )
+        if not display:
+            continue
+        suggestions.append(
+            {
+                "display": display,
+                "area": area,
+                "is_house": bool(details["house"]),
+            }
+        )
+    return suggestions
+
+
+def normalize_geocode(raw: Any, *, fallback: str) -> dict[str, Any]:
+    root = raw if isinstance(raw, dict) else {}
+    response = root.get("response") if isinstance(root.get("response"), dict) else {}
+    collection = (
+        response.get("GeoObjectCollection")
+        if isinstance(response.get("GeoObjectCollection"), dict)
+        else {}
+    )
+    members = (
+        collection.get("featureMember")
+        if isinstance(collection.get("featureMember"), list)
+        else []
+    )
+    geo = (
+        members[0].get("GeoObject")
+        if members
+        and isinstance(members[0], dict)
+        and isinstance(members[0].get("GeoObject"), dict)
+        else {}
+    )
+    point = geo.get("Point") if isinstance(geo.get("Point"), dict) else {}
+    position = str(point.get("pos") or "").split()
+    if len(position) != 2:
+        raise PyaterochkaApiError("Address geocoder returned no coordinates.")
+    try:
+        lon, lat = (float(position[0]), float(position[1]))
+    except ValueError as exc:
+        raise PyaterochkaApiError(
+            "Address geocoder returned invalid coordinates."
+        ) from exc
+    if not math.isfinite(lat) or not math.isfinite(lon):
+        raise PyaterochkaApiError("Address geocoder returned invalid coordinates.")
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        raise PyaterochkaApiError("Address geocoder returned invalid coordinates.")
+
+    metadata = (
+        geo.get("metaDataProperty")
+        if isinstance(geo.get("metaDataProperty"), dict)
+        else {}
+    )
+    geocoder = (
+        metadata.get("GeocoderMetaData")
+        if isinstance(metadata.get("GeocoderMetaData"), dict)
+        else {}
+    )
+    address = (
+        geocoder.get("Address") if isinstance(geocoder.get("Address"), dict) else {}
+    )
+    components = (
+        address.get("Components") if isinstance(address.get("Components"), list) else []
+    )
+    details = _address_details(components)
+    display = sanitize_external_text(
+        address.get("formatted") or geocoder.get("text") or geo.get("name") or fallback,
+        max_length=500,
+    )
+    return {
+        "display": display,
+        "lat": lat,
+        "lon": lon,
+        "details": {key: value for key, value in details.items() if value},
+        "is_house": bool(details.get("house")),
+    }
+
+
+def _order_status_value(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return None
+    data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+    for key in ("payment_status", "status", "order_status", "status_code"):
+        value = data.get(key)
+        if value is not None and (not isinstance(value, str) or value.strip()):
+            return value
+    return None
+
+
+def _raw_payment_url_from_order(raw: Any) -> Any | None:
+    if not isinstance(raw, dict):
+        return None
+    for key in ("payment_url", "redirect_url", "form_url", "link"):
+        value = raw.get(key)
+        if value:
+            return value
+    data = raw.get("data")
+    if isinstance(data, dict):
+        return _raw_payment_url_from_order(data)
+    return None
+
+
+def _payment_state_resolved(status: Any) -> bool:
+    if status is None:
+        return False
+    if isinstance(status, (int, float)) and not isinstance(status, bool):
+        return float(status) not in {0.0, 100.0}
+    normalized = str(status).strip().upper().replace("-", "_")
+    return normalized not in {
+        "",
+        "0",
+        "100",
+        "CART",
+        "DEFAULT",
+        "PENDING",
+        "PROCESSING",
+        "IN_PROGRESS",
+    }
 
 
 def normalize_cart(raw: Any) -> dict[str, Any]:
@@ -707,6 +895,71 @@ class PyaterochkaClient:
             "lat": _amount(_first(source, "lat", "latitude")),
             "lon": _amount(_first(source, "lon", "longitude")),
         }
+
+    async def address_suggestions(
+        self, query: str, *, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        raw = await self._request("address_suggest", params={"text": query})
+        return normalize_address_suggestions(raw, limit=max(1, min(limit, 10)))
+
+    async def resolve_delivery_address(self, address: str) -> dict[str, Any]:
+        raw = await self._request("address_geocode", params={"geocode": address})
+        resolved = normalize_geocode(raw, fallback=address)
+        if not resolved["is_house"]:
+            raise PyaterochkaConfigError(
+                "The address did not resolve to a specific house. Choose an exact "
+                "house from search_delivery_addresses first."
+            )
+        store = await self.find_store(resolved["lat"], resolved["lon"])
+        store_id = store.get("sap_code") or store.get("store_id")
+        if not store_id:
+            raise PyaterochkaConfigError(
+                "Pyaterochka found no delivery store for this address."
+            )
+        return {
+            **resolved,
+            "store_id": validate_identifier(store_id, field="store_id"),
+        }
+
+    async def apply_delivery_address(
+        self,
+        *,
+        lat: float,
+        lon: float,
+        store_id: str,
+        details: dict[str, str],
+    ) -> dict[str, Any]:
+        store_id = validate_identifier(store_id, field="store_id")
+        async with _CART_WRITE_LOCK:
+            cart_id = await self._current_cart_id(required=False)
+            if cart_id is None:
+                return {"upstream_cart_updated": False, "cart": None}
+            live = await self._request("cart_get", variables={"cart_id": cart_id})
+            live_root = live.get("data") if isinstance(live.get("data"), dict) else live
+            address = dict(live_root.get("address") or {})
+            allowed_detail_keys = {
+                "house",
+                "street",
+                "flat",
+                "entrance",
+                "floor",
+                "city",
+                "region",
+            }
+            address.update(
+                {
+                    key: value
+                    for key, value in details.items()
+                    if key in allowed_detail_keys
+                }
+            )
+            address.update({"lat": lat, "lon": lon})
+            raw = await self._request(
+                "order_update",
+                variables={"cart_id": cart_id},
+                json_body={"sap_code": store_id, "address": address},
+            )
+            return {"upstream_cart_updated": True, "cart": normalize_cart(raw)}
 
     async def categories(self) -> list[dict[str, Any]]:
         self._require_store()
@@ -1559,6 +1812,57 @@ class PyaterochkaClient:
             variables={"order_id": order_id},
         )
         return _redact(raw)
+
+    async def wait_for_order_status(
+        self,
+        order_id: str,
+        *,
+        timeout_seconds: float = 30,
+        poll_interval_seconds: float = 2,
+    ) -> dict[str, Any]:
+        order_id = validate_identifier(order_id, field="order_id")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        attempts = 0
+        while True:
+            attempts += 1
+            raw = await self._request(
+                "order_get",
+                variables={"order_id": order_id},
+            )
+            status = _order_status_value(raw)
+            raw_payment_url = _raw_payment_url_from_order(raw)
+            payment_url = None
+            payment_url_error = None
+            if raw_payment_url is not None:
+                try:
+                    payment_url = validate_payment_url(raw_payment_url)
+                except ValueError as exc:
+                    payment_url_error = str(exc)
+            resolved = _payment_state_resolved(status) or raw_payment_url is not None
+            if resolved or loop.time() >= deadline:
+                redacted_order = _redact(raw)
+                if isinstance(redacted_order, dict):
+                    for key in ("payment_url", "redirect_url", "form_url", "link"):
+                        redacted_order.pop(key, None)
+                return {
+                    "order": redacted_order,
+                    "status": sanitize_external_text(status, max_length=80)
+                    if isinstance(status, str)
+                    else status,
+                    "payment_state_resolved": resolved,
+                    "timed_out": not resolved,
+                    "attempts": attempts,
+                    "requires_external_payment": raw_payment_url is not None,
+                    "payment_url": payment_url,
+                    **(
+                        {"payment_url_error": payment_url_error}
+                        if payment_url_error is not None
+                        else {}
+                    ),
+                }
+            remaining = deadline - loop.time()
+            await asyncio.sleep(min(poll_interval_seconds, max(0, remaining)))
 
     async def cancel_reasons(self) -> Any:
         raw = await self._request("cancel_reasons")

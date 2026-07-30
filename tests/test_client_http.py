@@ -55,9 +55,9 @@ async def test_search_uses_store_and_captured_headers():
 
 @respx.mock
 async def test_categories_uses_current_v3_route():
-    route = respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories").mock(
-        return_value=Response(200, json=[])
-    )
+    route = respx.get(
+        "https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories"
+    ).mock(return_value=Response(200, json=[]))
     async with PyaterochkaClient(Config(store_id="STORE_CODE")) as client:
         categories = await client.categories()
 
@@ -79,7 +79,9 @@ async def test_403_does_not_echo_upstream_body():
 
 @respx.mock
 async def test_http_transport_never_follows_cross_origin_redirect():
-    initial = respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/search").mock(
+    initial = respx.get(
+        "https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/search"
+    ).mock(
         return_value=Response(
             302,
             headers={"location": "https://evil.example.test/collect"},
@@ -142,7 +144,9 @@ async def test_http_transport_parses_gzip_without_double_decoding():
             ensure_ascii=False,
         ).encode("utf-8")
     )
-    route = respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories").mock(
+    route = respx.get(
+        "https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories"
+    ).mock(
         return_value=Response(
             200,
             content=payload,
@@ -163,7 +167,9 @@ async def test_invalid_compressed_response_is_not_retried():
         async def __aiter__(self):
             yield b"not-gzip"
 
-    route = respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories").mock(
+    route = respx.get(
+        "https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories"
+    ).mock(
         return_value=Response(
             200,
             stream=InvalidGzipStream(),
@@ -180,7 +186,9 @@ async def test_invalid_compressed_response_is_not_retried():
 
 @respx.mock
 async def test_rate_limit_and_html_captcha_are_safe_errors():
-    route = respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories").mock(
+    route = respx.get(
+        "https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/categories"
+    ).mock(
         side_effect=[
             Response(429, text="rate limited"),
             Response(200, text="<html>captcha</html>"),
@@ -992,6 +1000,238 @@ async def test_order_tracking_routes_redact_personal_fields():
     assert history_route.calls.last.request.url.params["limit"] == "7"
     assert details_route.called
     assert details["comment"] == "<redacted>"
+
+
+@respx.mock
+async def test_address_search_resolve_and_apply_use_current_web_routes():
+    suggest_route = respx.get("https://5ka.ru/api/maps/suggest/").mock(
+        return_value=Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "address": {
+                            "component": [
+                                {"kind": ["COUNTRY"], "name": "Россия"},
+                                {"kind": ["LOCALITY"], "name": "Москва"},
+                                {"kind": ["STREET"], "name": "Тестовая улица"},
+                                {"kind": ["HOUSE"], "name": "1"},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    respx.get("https://5ka.ru/api/maps/geocode/").mock(
+        return_value=Response(
+            200,
+            json={
+                "response": {
+                    "GeoObjectCollection": {
+                        "featureMember": [
+                            {
+                                "GeoObject": {
+                                    "Point": {"pos": "37.6 55.7"},
+                                    "metaDataProperty": {
+                                        "GeocoderMetaData": {
+                                            "Address": {
+                                                "formatted": (
+                                                    "Москва, Тестовая улица, 1"
+                                                ),
+                                                "Components": [
+                                                    {
+                                                        "kind": "country",
+                                                        "name": "Россия",
+                                                    },
+                                                    {
+                                                        "kind": "locality",
+                                                        "name": "Москва",
+                                                    },
+                                                    {
+                                                        "kind": "street",
+                                                        "name": "Тестовая улица",
+                                                    },
+                                                    {"kind": "house", "name": "1"},
+                                                ],
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+    )
+    respx.get("https://5d.5ka.ru/api/orders/v1/orders/stores/").mock(
+        return_value=Response(200, json={"sap_code": "STORE_CODE"})
+    )
+    respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
+        return_value=Response(200, json={"items": []})
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        suggestions = await client.address_suggestions("Тестовая улица, 1")
+        resolved = await client.resolve_delivery_address(suggestions[0]["display"])
+        applied = await client.apply_delivery_address(
+            lat=resolved["lat"],
+            lon=resolved["lon"],
+            store_id=resolved["store_id"],
+            details={**resolved["details"], "flat": "12"},
+        )
+
+    assert suggest_route.calls.last.request.url.params["text"] == "Тестовая улица, 1"
+    assert suggestions == [
+        {
+            "display": "Тестовая улица, 1",
+            "area": "Россия, Москва",
+            "is_house": True,
+        }
+    ]
+    assert resolved["store_id"] == "STORE_CODE"
+    assert resolved["lat"] == 55.7
+    assert resolved["lon"] == 37.6
+    assert applied == {"upstream_cart_updated": False, "cart": None}
+
+
+@respx.mock
+async def test_apply_address_updates_existing_cart_with_store_and_details():
+    respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
+        return_value=Response(
+            200,
+            json={"items": [{"id": "cart-1", "status": 0}]},
+        )
+    )
+    respx.get("https://5d.5ka.ru/api/orders/v10/orders/cart-1/").mock(
+        return_value=Response(
+            200,
+            json={"id": "cart-1", "address": {"comment": "keep"}},
+        )
+    )
+    update_route = respx.patch("https://5d.5ka.ru/api/orders/v12/orders/cart-1/").mock(
+        return_value=Response(
+            200,
+            json={"id": "cart-1", "address": {"flat": "12"}},
+        )
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        result = await client.apply_delivery_address(
+            lat=55.7,
+            lon=37.6,
+            store_id="STORE_CODE",
+            details={"street": "Тестовая улица", "house": "1", "flat": "12"},
+        )
+
+    body = json.loads(update_route.calls.last.request.content)
+    assert body["sap_code"] == "STORE_CODE"
+    assert body["address"] == {
+        "comment": "keep",
+        "street": "Тестовая улица",
+        "house": "1",
+        "flat": "12",
+        "lat": 55.7,
+        "lon": 37.6,
+    }
+    assert result["upstream_cart_updated"] is True
+    assert result["cart"]["order_details_ready"] is True
+
+
+@respx.mock
+async def test_wait_for_order_status_polls_pending_then_resolves():
+    route = respx.get("https://5d.5ka.ru/api/ordering/public/v1/orders/order-1/").mock(
+        side_effect=[
+            Response(200, json={"id": "order-1", "status": 100}),
+            Response(200, json={"id": "order-1", "status": 2}),
+        ]
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        result = await client.wait_for_order_status(
+            "order-1",
+            timeout_seconds=1,
+            poll_interval_seconds=0,
+        )
+
+    assert route.call_count == 2
+    assert result["status"] == 2
+    assert result["payment_state_resolved"] is True
+    assert result["timed_out"] is False
+    assert result["attempts"] == 2
+
+
+@respx.mock
+async def test_wait_ignores_blank_payment_status_and_uses_order_status():
+    respx.get("https://5d.5ka.ru/api/ordering/public/v1/orders/order-1/").mock(
+        return_value=Response(
+            200,
+            json={"id": "order-1", "payment_status": "", "status": 2},
+        )
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        result = await client.wait_for_order_status(
+            "order-1",
+            timeout_seconds=0,
+            poll_interval_seconds=0,
+        )
+
+    assert result["status"] == 2
+    assert result["payment_state_resolved"] is True
+
+
+@respx.mock
+async def test_wait_for_order_status_returns_validated_external_payment_url():
+    respx.get("https://5d.5ka.ru/api/ordering/public/v1/orders/order-1/").mock(
+        return_value=Response(
+            200,
+            json={
+                "id": "order-1",
+                "status": 100,
+                "redirect_url": "https://pay.example.test/challenge",
+            },
+        )
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        result = await client.wait_for_order_status(
+            "order-1",
+            timeout_seconds=0,
+            poll_interval_seconds=0,
+        )
+
+    assert result["requires_external_payment"] is True
+    assert result["payment_url"] == "https://pay.example.test/challenge"
+    assert "redirect_url" not in result["order"]
+
+
+@respx.mock
+async def test_wait_reports_invalid_external_url_without_hiding_order():
+    respx.get("https://5d.5ka.ru/api/ordering/public/v1/orders/order-1/").mock(
+        return_value=Response(
+            200,
+            json={
+                "id": "order-1",
+                "status": 100,
+                "redirect_url": "http://unsafe.example.test/challenge",
+            },
+        )
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        result = await client.wait_for_order_status(
+            "order-1",
+            timeout_seconds=0,
+            poll_interval_seconds=0,
+        )
+
+    assert result["requires_external_payment"] is True
+    assert result["payment_url"] is None
+    assert "non-HTTPS" in result["payment_url_error"]
+    assert result["order"]["id"] == "order-1"
+    assert "redirect_url" not in result["order"]
 
 
 @respx.mock

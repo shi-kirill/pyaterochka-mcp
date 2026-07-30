@@ -16,6 +16,16 @@ DEFAULT_ENDPOINTS: dict[str, dict[str, Any]] = {
         "base": "catalog",
         "path": "/orders/v1/orders/stores/",
     },
+    "address_suggest": {
+        "method": "GET",
+        "base": "site",
+        "path": "/api/maps/suggest/",
+    },
+    "address_geocode": {
+        "method": "GET",
+        "base": "site",
+        "path": "/api/maps/geocode/",
+    },
     "categories": {
         "method": "GET",
         "base": "catalog",

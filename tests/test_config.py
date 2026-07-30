@@ -5,7 +5,13 @@ import stat
 
 import pytest
 
-from pyaterochka_mcp.config import CheckoutSettings, Config, load_config, save_config
+from pyaterochka_mcp.config import (
+    CheckoutSettings,
+    Config,
+    SavedAddress,
+    load_config,
+    save_config,
+)
 from pyaterochka_mcp.errors import PyaterochkaConfigError
 
 
@@ -16,6 +22,15 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
         transport="chrome",
         cookies={"session": "secret"},
         checkout=CheckoutSettings(preferred_payment_method_id=7),
+        saved_addresses={
+            "Дом": SavedAddress(
+                display="Private address",
+                lat=55.7,
+                lon=37.6,
+                store_id="STORE_CODE",
+                details={"flat": "12"},
+            )
+        },
     )
     path = save_config(config)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -24,6 +39,8 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
     assert loaded.transport == "chrome"
     assert loaded.cookies == {"session": "secret"}
     assert loaded.checkout.preferred_payment_method_id == 7
+    assert loaded.saved_addresses["Дом"].store_id == "STORE_CODE"
+    assert loaded.saved_addresses["Дом"].details == {"flat": "12"}
     assert not list(tmp_path.glob(".config.*"))
 
 

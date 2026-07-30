@@ -30,4 +30,7 @@ async def test_real_stdio_client_can_initialize_and_list_tools():
         "search_products",
         "checkout_preview",
         "confirm_order",
+        "set_delivery_address",
+        "use_address",
+        "wait_for_order_status",
     }

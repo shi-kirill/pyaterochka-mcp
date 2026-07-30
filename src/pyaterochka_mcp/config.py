@@ -64,6 +64,40 @@ class Location:
 
 
 @dataclass
+class SavedAddress:
+    """Owner-only delivery profile stored in the local 0600 config file."""
+
+    display: str
+    lat: float
+    lon: float
+    store_id: str
+    details: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "display": self.display,
+            "lat": self.lat,
+            "lon": self.lon,
+            "store_id": self.store_id,
+            "details": self.details,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> SavedAddress:
+        return cls(
+            display=str(value.get("display") or ""),
+            lat=float(value["lat"]),
+            lon=float(value["lon"]),
+            store_id=str(value.get("store_id") or ""),
+            details={
+                str(key): str(item)
+                for key, item in (value.get("details") or {}).items()
+                if item is not None
+            },
+        )
+
+
+@dataclass
 class CheckoutSettings:
     submit_enabled: bool = False
     max_total: float = 10_000.0
@@ -102,6 +136,7 @@ class Config:
     headers: dict[str, str] = field(default_factory=dict)
     cookies: dict[str, str] = field(default_factory=dict)
     location: Location = field(default_factory=Location)
+    saved_addresses: dict[str, SavedAddress] = field(default_factory=dict)
     endpoints: dict[str, dict[str, Any]] = field(default_factory=dict)
     checkout: CheckoutSettings = field(default_factory=CheckoutSettings)
     source: Literal["file", "inline"] = field(default="file", repr=False, compare=False)
@@ -124,6 +159,10 @@ class Config:
             "headers": self.headers,
             "cookies": self.cookies,
             "location": self.location.to_dict(),
+            "saved_addresses": {
+                name: address.to_dict()
+                for name, address in self.saved_addresses.items()
+            },
             "endpoints": self.endpoints,
             "checkout": self.checkout.to_dict(),
         }
@@ -149,6 +188,11 @@ class Config:
             headers={str(k): str(v) for k, v in (value.get("headers") or {}).items()},
             cookies={str(k): str(v) for k, v in (value.get("cookies") or {}).items()},
             location=Location.from_dict(value.get("location")),
+            saved_addresses={
+                str(name): SavedAddress.from_dict(address)
+                for name, address in (value.get("saved_addresses") or {}).items()
+                if isinstance(address, dict)
+            },
             endpoints=dict(value.get("endpoints") or {}),
             checkout=CheckoutSettings.from_dict(value.get("checkout")),
             source=source,

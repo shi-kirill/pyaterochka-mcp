@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from pyaterochka_mcp import server
-from pyaterochka_mcp.config import CheckoutSettings, Config
+from pyaterochka_mcp.config import CheckoutSettings, Config, SavedAddress
 
 
 def ready_summary() -> dict:
@@ -150,6 +150,116 @@ async def test_unlinked_card_cannot_be_remembered(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_set_delivery_address_updates_cart_and_can_save_profile(monkeypatch):
+    config = Config()
+    saved: list[Config] = []
+
+    class FakeClient:
+        async def resolve_delivery_address(self, address):
+            assert address == "Москва, Тестовая улица, 1"
+            return {
+                "display": address,
+                "lat": 55.7,
+                "lon": 37.6,
+                "store_id": "STORE_CODE",
+                "details": {"street": "Тестовая улица", "house": "1"},
+                "is_house": True,
+            }
+
+        async def apply_delivery_address(self, **values):
+            assert values["details"]["flat"] == "12"
+            assert values["details"]["entrance"] == ""
+            assert values["details"]["floor"] == ""
+            return {"upstream_cart_updated": True, "cart": {"total": 500}}
+
+    async def fake_with_client(_config, fn):
+        return await fn(FakeClient())
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "save_config", lambda value: saved.append(value))
+    monkeypatch.setattr(server, "_with_client", fake_with_client)
+
+    result = await server.set_delivery_address(
+        "Москва, Тестовая улица, 1",
+        flat="12",
+        save_as="Дом",
+    )
+
+    assert result["ok"] is True
+    assert result["selected"]["saved_as"] == "Дом"
+    assert config.store_id == "STORE_CODE"
+    assert config.saved_addresses["Дом"].details["flat"] == "12"
+    assert saved == [config]
+
+
+@pytest.mark.asyncio
+async def test_use_address_does_not_expose_saved_location(monkeypatch):
+    profile = SavedAddress(
+        display="Private address",
+        lat=55.7,
+        lon=37.6,
+        store_id="STORE_CODE",
+        details={"flat": "12"},
+    )
+    config = Config(saved_addresses={"Дом": profile})
+
+    class FakeClient:
+        async def apply_delivery_address(self, **values):
+            assert values["lat"] == 55.7
+            assert values["details"] == {"flat": "12"}
+            return {"upstream_cart_updated": False, "cart": None}
+
+    async def fake_with_client(_config, fn):
+        return await fn(FakeClient())
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "save_config", lambda _value: None)
+    monkeypatch.setattr(server, "_with_client", fake_with_client)
+
+    listed = server.list_saved_addresses()
+    selected = await server.use_address("Дом")
+
+    assert listed["names"] == ["Дом"]
+    assert "Private address" not in str(listed)
+    assert "55.7" not in str(listed)
+    assert selected["ok"] is True
+    assert "Private address" not in str(selected)
+    assert "55.7" not in str(selected)
+
+
+@pytest.mark.asyncio
+async def test_inline_config_blocks_address_change_before_network(monkeypatch):
+    config = Config.from_dict(
+        {
+            "saved_addresses": {
+                "Дом": {
+                    "display": "Private address",
+                    "lat": 55.7,
+                    "lon": 37.6,
+                    "store_id": "STORE_CODE",
+                }
+            }
+        },
+        source="inline",
+    )
+    used_client = False
+
+    async def fail_if_called(*_args, **_kwargs):
+        nonlocal used_client
+        used_client = True
+        raise AssertionError("network client must not be created")
+
+    monkeypatch.setattr(server, "load_config", lambda: config)
+    monkeypatch.setattr(server, "_with_client", fail_if_called)
+
+    result = await server.use_address("Дом")
+
+    assert result["ok"] is False
+    assert "read-only" in result["error"]
+    assert used_client is False
+
+
+@pytest.mark.asyncio
 async def test_server_checkout_requires_preview_token_and_consumes_it(monkeypatch):
     config = Config(
         checkout=CheckoutSettings(
@@ -229,6 +339,9 @@ async def test_mcp_schemas_and_side_effect_annotations_are_explicit():
     assert tools["checkout_preview"].annotations.readOnlyHint is False
     assert tools["checkout_preview"].annotations.idempotentHint is True
     assert tools["confirm_order"].annotations.idempotentHint is False
+    assert tools["search_delivery_addresses"].annotations.readOnlyHint is True
+    assert tools["set_delivery_address"].annotations.destructiveHint is True
+    assert tools["wait_for_order_status"].annotations.readOnlyHint is True
     reason_schema = tools["cancel_order"].inputSchema["properties"]["reason_code"]
     assert reason_schema["maxLength"] == 100
     assert "pattern" not in reason_schema

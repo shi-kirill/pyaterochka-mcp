@@ -3,6 +3,20 @@
 All notable changes are documented here. The project follows semantic
 versioning while it remains in alpha.
 
+## 0.6.0a4 — 2026-07-30
+
+### Addresses and order status
+
+- Add the current `5ka.ru` address-suggestion and geocoding routes.
+- Add exact-address selection that updates the delivery store and an existing
+  live cart using the same payload shape as the current web client.
+- Add owner-only named address profiles with list/use/forget tools. Listing
+  profiles never exposes exact addresses or coordinates.
+- Add bounded, read-only order-status polling with validated external payment
+  URLs and an explicit timeout result.
+- Document money safety, 3-D Secure behavior, locations, privacy boundaries,
+  and all 30 MCP tools prominently in the README.
+
 ## 0.6.0a3 — 2026-07-28
 
 ### Reliability and security

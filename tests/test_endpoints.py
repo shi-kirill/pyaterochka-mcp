@@ -24,3 +24,11 @@ def test_template_does_not_allow_python_attribute_access():
     )
 
     assert rendered == "{store_id.__class__}"
+
+
+def test_current_address_routes_stay_on_5ka_site():
+    suggest = resolve_endpoint(Config(), "address_suggest", {})
+    geocode = resolve_endpoint(Config(), "address_geocode", {})
+
+    assert suggest["url"] == "https://5ka.ru/api/maps/suggest/"
+    assert geocode["url"] == "https://5ka.ru/api/maps/geocode/"

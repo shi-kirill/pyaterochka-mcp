@@ -20,6 +20,7 @@
     "lon": null,
     "label": null
   },
+  "saved_addresses": {},
   "endpoints": {},
   "checkout": {
     "submit_enabled": false,
