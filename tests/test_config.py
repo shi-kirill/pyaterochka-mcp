@@ -29,6 +29,8 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
                 lon=37.6,
                 store_id="STORE_CODE",
                 details={"flat": "12"},
+                courier_comment="Домофон работает",
+                picker_comment="Без пакета",
             )
         },
     )
@@ -41,6 +43,8 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
     assert loaded.checkout.preferred_payment_method_id == 7
     assert loaded.saved_addresses["Дом"].store_id == "STORE_CODE"
     assert loaded.saved_addresses["Дом"].details == {"flat": "12"}
+    assert loaded.saved_addresses["Дом"].courier_comment == "Домофон работает"
+    assert loaded.saved_addresses["Дом"].picker_comment == "Без пакета"
     assert not list(tmp_path.glob(".config.*"))
 
 
@@ -79,3 +83,23 @@ def test_inline_config_cannot_overwrite_disk_config(monkeypatch, tmp_path):
 
 def test_unknown_transport_falls_back_to_http():
     assert Config.from_dict({"transport": "unknown"}).transport == "http"
+
+
+def test_old_saved_address_without_comments_is_backward_compatible():
+    config = Config.from_dict(
+        {
+            "saved_addresses": {
+                "Дом": {
+                    "display": "Private address",
+                    "lat": 55.7,
+                    "lon": 37.6,
+                    "store_id": "STORE_CODE",
+                    "details": {"flat": "12"},
+                }
+            }
+        }
+    )
+
+    profile = config.saved_addresses["Дом"]
+    assert profile.courier_comment == ""
+    assert profile.picker_comment == ""

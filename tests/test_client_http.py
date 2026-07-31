@@ -8,7 +8,7 @@ import respx
 from httpx import AsyncByteStream, Response
 
 from pyaterochka_mcp.client import PyaterochkaClient, normalize_cart
-from pyaterochka_mcp.config import CheckoutSettings, Config
+from pyaterochka_mcp.config import CheckoutSettings, Config, Location, SavedAddress
 from pyaterochka_mcp.errors import (
     PyaterochkaAmbiguousMutationError,
     PyaterochkaApiError,
@@ -1123,10 +1123,14 @@ async def test_apply_address_updates_existing_cart_with_store_and_details():
             lon=37.6,
             store_id="STORE_CODE",
             details={"street": "Тестовая улица", "house": "1", "flat": "12"},
+            courier_comment="Позвонить в домофон",
+            picker_comment="Без пакета",
         )
 
     body = json.loads(update_route.calls.last.request.content)
     assert body["sap_code"] == "STORE_CODE"
+    assert body["comment"] == "Позвонить в домофон"
+    assert body["picker_comment"] == "Без пакета"
     assert body["address"] == {
         "comment": "keep",
         "street": "Тестовая улица",
@@ -1137,6 +1141,98 @@ async def test_apply_address_updates_existing_cart_with_store_and_details():
     }
     assert result["upstream_cart_updated"] is True
     assert result["cart"]["order_details_ready"] is True
+
+
+@respx.mock
+async def test_current_delivery_profile_captures_nested_live_cart():
+    respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
+        return_value=Response(
+            200,
+            json={"items": [{"id": "cart-1", "status": 0}]},
+        )
+    )
+    respx.get("https://5d.5ka.ru/api/orders/v10/orders/cart-1/").mock(
+        return_value=Response(
+            200,
+            json={
+                "data": {
+                    "sap_code": "STORE_CODE",
+                    "address": {
+                        "lat": 55.7,
+                        "lon": 37.6,
+                        "street": "Тестовая улица",
+                        "house": "1",
+                        "flat": "12",
+                    },
+                    "comment": "Позвонить в домофон",
+                    "picker_comment": "Без пакета",
+                }
+            },
+        )
+    )
+    config = Config(
+        store_id="STORE_CODE",
+        location=Location(lat=55.7, lon=37.6, label="Private address"),
+    )
+
+    async with PyaterochkaClient(config) as client:
+        profile = await client.current_delivery_profile()
+
+    assert profile == {
+        "display": "Private address",
+        "lat": 55.7,
+        "lon": 37.6,
+        "store_id": "STORE_CODE",
+        "details": {
+            "street": "Тестовая улица",
+            "house": "1",
+            "flat": "12",
+        },
+        "courier_comment": "Позвонить в домофон",
+        "picker_comment": "Без пакета",
+    }
+
+
+@respx.mock
+async def test_new_cart_includes_selected_profile_details_and_comments():
+    create_route = respx.post("https://5d.5ka.ru/api/orders/v8/orders/").mock(
+        return_value=Response(200, json={"id": "cart-1"})
+    )
+    update_route = respx.patch("https://5d.5ka.ru/api/orders/v12/orders/cart-1/").mock(
+        return_value=Response(200, json={"id": "cart-1"})
+    )
+    config = Config(
+        store_id="STORE_CODE",
+        location=Location(lat=55.7, lon=37.6, label="Private address"),
+        saved_addresses={
+            "Дом": SavedAddress(
+                display="Private address",
+                lat=55.7,
+                lon=37.6,
+                store_id="STORE_CODE",
+                details={"flat": "12", "entrance": "1", "floor": "5"},
+                courier_comment="Позвонить в домофон",
+                picker_comment="Без пакета",
+            )
+        },
+    )
+
+    async with PyaterochkaClient(config) as client:
+        cart_id, _raw = await client._create_cart()
+
+    assert cart_id == "cart-1"
+    create_body = json.loads(create_route.calls.last.request.content)
+    assert create_body["address"] == {"lat": 55.7, "lon": 37.6}
+    update_body = json.loads(update_route.calls.last.request.content)
+    assert update_body["address"] == {
+        "lat": 55.7,
+        "lon": 37.6,
+        "flat": "12",
+        "entrance": "1",
+        "floor": "5",
+    }
+    assert update_body["comment"] == "Позвонить в домофон"
+    assert update_body["picker_comment"] == "Без пакета"
 
 
 @respx.mock

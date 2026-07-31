@@ -72,6 +72,8 @@ class SavedAddress:
     lon: float
     store_id: str
     details: dict[str, str] = field(default_factory=dict)
+    courier_comment: str = ""
+    picker_comment: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -80,6 +82,8 @@ class SavedAddress:
             "lon": self.lon,
             "store_id": self.store_id,
             "details": self.details,
+            "courier_comment": self.courier_comment,
+            "picker_comment": self.picker_comment,
         }
 
     @classmethod
@@ -94,6 +98,8 @@ class SavedAddress:
                 for key, item in (value.get("details") or {}).items()
                 if item is not None
             },
+            courier_comment=str(value.get("courier_comment") or ""),
+            picker_comment=str(value.get("picker_comment") or ""),
         )
 
 

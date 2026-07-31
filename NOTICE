@@ -7,6 +7,22 @@ Copyright (c) 2026 shi-kirill and Pyaterochka MCP contributors
 Pyaterochka MCP is an independent, unofficial project. It is not affiliated
 with, endorsed by, or sponsored by X5 Group or the Pyaterochka retail chain.
 
+This experimental research project was developed primarily through
+AI-assisted "vibe coding" with OpenAI GPT-5.6 in Codex. According to the
+maintainer, separate review passes used Anthropic Claude Fable 5 and Claude
+Opus 5. Model participation is not a warranty, formal certification, or a
+substitute for human review.
+
+The project does not operate a developer-controlled backend, telemetry
+service, or external user-data store. Local use necessarily processes session
+and delivery data on the user's own computer and communicates directly with
+5ka.ru. Do not distribute live sessions, HAR files, cookies, addresses, order
+identifiers, or payment links.
+
+Use of undocumented private interfaces may conflict with the applicable X5
+Group or Pyaterochka terms. This project does not encourage violating those
+terms, bypassing restrictions, or accessing another person's account.
+
 This project includes adaptations of architecture and safety patterns from:
 
 * yandex-lavka-mcp

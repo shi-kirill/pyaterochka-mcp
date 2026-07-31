@@ -3,6 +3,22 @@
 All notable changes are documented here. The project follows semantic
 versioning while it remains in alpha.
 
+## 0.6.0a5 — 2026-07-30
+
+### Address profile details
+
+- Persist courier and picker comments together with owner-only address
+  profiles, including backward-compatible loading of older profiles.
+- Reapply apartment fields and comments when switching a profile and when a
+  new cart is created for the selected profile.
+- Add `save_current_address` to capture the current live-cart address and
+  details without returning private values to the MCP client.
+- Add collision-safe `rename_saved_address` for local profile names.
+- Expand the public tool inventory to 32 tools and document profile privacy,
+  migration, and usage.
+- Add a prominent research, AI-assisted development, private-API, affiliation,
+  and developer-side data-collection disclosure.
+
 ## 0.6.0a4 — 2026-07-30
 
 ### Addresses and order status

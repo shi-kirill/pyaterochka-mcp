@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pyaterochka-mcp"
-version = "0.6.0a4"
+version = "0.6.0a5"
 description = "Unofficial MCP server for Pyaterochka shopping; not affiliated with X5 Group."
 readme = "README.md"
 requires-python = ">=3.12"

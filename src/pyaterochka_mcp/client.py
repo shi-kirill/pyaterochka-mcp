@@ -33,12 +33,21 @@ from .security import (
 
 DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
-    "User-Agent": "pyaterochka-mcp/0.6.0a4 (unofficial local client)",
+    "User-Agent": "pyaterochka-mcp/0.6.0a5 (unofficial local client)",
     "Referer": "https://5ka.ru/",
 }
 
 MAX_JSON_BYTES = 2_000_000
 _CART_WRITE_LOCK = asyncio.Lock()
+ADDRESS_DETAIL_KEYS = {
+    "house",
+    "street",
+    "flat",
+    "entrance",
+    "floor",
+    "city",
+    "region",
+}
 CATALOG_ENDPOINTS = {
     "find_store",
     "address_suggest",
@@ -928,6 +937,8 @@ class PyaterochkaClient:
         lon: float,
         store_id: str,
         details: dict[str, str],
+        courier_comment: str = "",
+        picker_comment: str = "",
     ) -> dict[str, Any]:
         store_id = validate_identifier(store_id, field="store_id")
         async with _CART_WRITE_LOCK:
@@ -937,29 +948,86 @@ class PyaterochkaClient:
             live = await self._request("cart_get", variables={"cart_id": cart_id})
             live_root = live.get("data") if isinstance(live.get("data"), dict) else live
             address = dict(live_root.get("address") or {})
-            allowed_detail_keys = {
-                "house",
-                "street",
-                "flat",
-                "entrance",
-                "floor",
-                "city",
-                "region",
-            }
             address.update(
                 {
                     key: value
                     for key, value in details.items()
-                    if key in allowed_detail_keys
+                    if key in ADDRESS_DETAIL_KEYS
                 }
             )
             address.update({"lat": lat, "lon": lon})
             raw = await self._request(
                 "order_update",
                 variables={"cart_id": cart_id},
-                json_body={"sap_code": store_id, "address": address},
+                json_body={
+                    "sap_code": store_id,
+                    "address": address,
+                    "comment": str(courier_comment)[:500],
+                    "picker_comment": str(picker_comment)[:500],
+                },
             )
             return {"upstream_cart_updated": True, "cart": normalize_cart(raw)}
+
+    async def current_delivery_profile(self) -> dict[str, Any]:
+        """Read the selected delivery data for owner-only local persistence."""
+        store_id = self._require_store()
+        if not self.config.location.is_set():
+            raise PyaterochkaConfigError(
+                "No delivery location is configured. Select an address first."
+            )
+
+        selected_profile = next(
+            (
+                saved
+                for saved in self.config.saved_addresses.values()
+                if saved.store_id == store_id
+                and saved.lat == self.config.location.lat
+                and saved.lon == self.config.location.lon
+            ),
+            None,
+        )
+        address: dict[str, Any] = (
+            dict(selected_profile.details) if selected_profile is not None else {}
+        )
+        courier_comment = (
+            selected_profile.courier_comment if selected_profile is not None else ""
+        )
+        picker_comment = (
+            selected_profile.picker_comment if selected_profile is not None else ""
+        )
+        cart_id = await self._current_cart_id(required=False)
+        if cart_id is not None:
+            live = await self._request("cart_get", variables={"cart_id": cart_id})
+            live_root = live.get("data") if isinstance(live.get("data"), dict) else live
+            if isinstance(live_root.get("address"), dict):
+                address = live_root["address"]
+            live_store_id = live_root.get("sap_code") or live_root.get("store_id")
+            if live_store_id:
+                store_id = validate_identifier(live_store_id, field="store_id")
+            courier_comment = str(live_root.get("comment") or "")[:500]
+            picker_comment = str(live_root.get("picker_comment") or "")[:500]
+
+        lat = _amount(address.get("lat"))
+        lon = _amount(address.get("lon"))
+        return {
+            "display": str(
+                self.config.location.label
+                or (selected_profile.display if selected_profile is not None else None)
+                or address.get("formatted")
+                or address.get("full_address")
+                or "Saved delivery address"
+            ),
+            "lat": lat if lat is not None else self.config.location.lat,
+            "lon": lon if lon is not None else self.config.location.lon,
+            "store_id": store_id,
+            "details": {
+                key: str(value)
+                for key, value in address.items()
+                if key in ADDRESS_DETAIL_KEYS and value is not None
+            },
+            "courier_comment": courier_comment,
+            "picker_comment": picker_comment,
+        }
 
     async def categories(self) -> list[dict[str, Any]]:
         self._require_store()
@@ -1085,22 +1153,52 @@ class PyaterochkaClient:
             "lat": self.config.location.lat,
             "lon": self.config.location.lon,
         }
+        profile = next(
+            (
+                saved
+                for saved in self.config.saved_addresses.values()
+                if saved.store_id == store_id
+                and saved.lat == self.config.location.lat
+                and saved.lon == self.config.location.lon
+            ),
+            None,
+        )
+        body: dict[str, Any] = {
+            "address": address,
+            "is_active": True,
+            "type": "DELIVERY",
+            "sap_code": store_id,
+            "replacement": "DELETE",
+        }
         raw = await self._request(
             "cart_create",
-            json_body={
-                "address": address,
-                "is_active": True,
-                "type": "DELIVERY",
-                "sap_code": store_id,
-                "replacement": "DELETE",
-            },
+            json_body=body,
         )
         value = (
             _first(raw, "id", "order_id", "cart_id") if isinstance(raw, dict) else None
         )
         if value is None:
             raise PyaterochkaApiError("Created cart response has no order id.")
-        return validate_identifier(value, field="cart_id"), raw
+        cart_id = validate_identifier(value, field="cart_id")
+        if profile is not None:
+            address.update(
+                {
+                    key: detail
+                    for key, detail in profile.details.items()
+                    if key in ADDRESS_DETAIL_KEYS
+                }
+            )
+            raw = await self._request(
+                "order_update",
+                variables={"cart_id": cart_id},
+                json_body={
+                    "sap_code": store_id,
+                    "address": address,
+                    "comment": str(profile.courier_comment)[:500],
+                    "picker_comment": str(profile.picker_comment)[:500],
+                },
+            )
+        return cart_id, raw
 
     async def get_cart(self) -> dict[str, Any]:
         cart_id = await self._current_cart_id(required=False)
