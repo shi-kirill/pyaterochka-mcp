@@ -818,7 +818,7 @@ async def test_submit_refuses_cart_changed_during_final_check():
 
 
 @respx.mock
-async def test_select_interval_uses_captured_old_order_family():
+async def test_select_interval_sends_complete_payload_for_v7_order_family():
     respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
         return_value=Response(200, json={"items": [{"id": "cart-1", "status": 0}]})
     )
@@ -826,13 +826,16 @@ async def test_select_interval_uses_captured_old_order_family():
         return_value=Response(
             200,
             json={
-                "today": [
-                    {
-                        "uuid": "slot-1",
-                        "start": "2026-07-26T18:00:00+03:00",
-                        "end": "2026-07-26T20:00:00+03:00",
-                    }
-                ]
+                "express_delivery_time": 45,
+                "today": {
+                    "evening": [
+                        {
+                            "uuid": "slot-1",
+                            "start": "2026-07-26T18:00:00+03:00",
+                            "end": "2026-07-26T20:00:00+03:00",
+                        }
+                    ]
+                },
             },
         )
     )
@@ -863,13 +866,20 @@ async def test_select_interval_uses_captured_old_order_family():
     async with PyaterochkaClient(config) as client:
         await client.select_delivery_interval("INTERVAL", "slot-1")
 
-    payload = update_route.calls.last.request.content.decode()
-    assert '"delivery_type":"INTERVAL"' in payload
-    assert '"interval_uuid"' not in payload
+    payload = json.loads(update_route.calls.last.request.content)
+    assert payload == {
+        "delivery_type": "INTERVAL",
+        "interval_uuid": "slot-1",
+        "interval_delivery": {
+            "prefix_date": "today",
+            "start": "2026-07-26T18:00:00+03:00",
+            "end": "2026-07-26T20:00:00+03:00",
+        },
+    }
 
 
 @respx.mock
-async def test_express_returns_existing_auto_delivery_without_invalid_patch():
+async def test_express_does_not_treat_generic_delivery_time_as_active():
     respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
         return_value=Response(200, json={"items": [{"id": "cart-1", "status": 0}]})
     )
@@ -884,6 +894,42 @@ async def test_express_returns_existing_auto_delivery_without_invalid_patch():
         )
     )
     update_route = respx.patch("https://5d.5ka.ru/api/orders/v12/orders/cart-1/").mock(
+        return_value=Response(
+            200,
+            json={
+                "id": "cart-1",
+                "selection": {"delivery_type": "EXPRESS"},
+                "basket": {"items": [], "final_sum": 0},
+            },
+        )
+    )
+
+    async with PyaterochkaClient(Config()) as client:
+        await client.select_delivery_interval("EXPRESS")
+
+    assert update_route.call_count == 1
+    assert json.loads(update_route.calls.last.request.content) == {
+        "delivery_type": "EXPRESS"
+    }
+
+
+@respx.mock
+async def test_express_returns_explicitly_active_delivery_without_patch():
+    respx.get("https://5d.5ka.ru/api/orders/v3/orders/").mock(
+        return_value=Response(200, json={"items": [{"id": "cart-1", "status": 0}]})
+    )
+    respx.get("https://5d.5ka.ru/api/orders/v10/orders/cart-1/").mock(
+        return_value=Response(
+            200,
+            json={
+                "id": "cart-1",
+                "selection": {"delivery_type": "EXPRESS"},
+                "delivery_time": "45–60 минут",
+                "basket": {"items": [], "final_sum": 0},
+            },
+        )
+    )
+    update_route = respx.patch("https://5d.5ka.ru/api/orders/v12/orders/cart-1/").mock(
         return_value=Response(422, json={"detail": "invalid"})
     )
 
@@ -891,7 +937,6 @@ async def test_express_returns_existing_auto_delivery_without_invalid_patch():
         cart = await client.select_delivery_interval("EXPRESS")
 
     assert update_route.call_count == 0
-    assert cart["delivery_selection"] == "45–60 минут"
     assert cart["delivery_selection_source"] == "already_active"
 
 

@@ -3,6 +3,19 @@
 All notable changes are documented here. The project follows semantic
 versioning while it remains in alpha.
 
+## 0.6.0a6 — 2026-07-31
+
+### Delivery selection hotfix
+
+- Preserve `today`/`tomorrow` as `prefix_date` and always send
+  `interval_uuid` when selecting a delivery interval, including the `/v7/`
+  order endpoint family.
+- Recognize the current scalar `express_delivery_time` response field so
+  express delivery appears in `list_delivery_intervals`.
+- Stop treating a generic ASAP `delivery_time` as proof that express is
+  already active.
+- Add regression tests based on the sanitized current API response shape.
+
 ## 0.6.0a5 — 2026-07-30
 
 ### Address profile details

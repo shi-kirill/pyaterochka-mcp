@@ -206,17 +206,35 @@ def normalize_payment_method(value: Any) -> dict[str, Any]:
     }
 
 
-def _find_interval(value: Any, interval_uuid: str) -> dict[str, Any] | None:
+def _find_interval(
+    value: Any,
+    interval_uuid: str,
+    *,
+    prefix_date: str | None = None,
+) -> dict[str, Any] | None:
     if isinstance(value, dict):
+        current_prefix = str(value.get("prefix_date") or prefix_date or "") or None
         if str(value.get("uuid") or value.get("interval_uuid") or "") == interval_uuid:
-            return value
-        for item in value.values():
-            found = _find_interval(item, interval_uuid)
+            selected = dict(value)
+            if current_prefix is not None:
+                selected.setdefault("prefix_date", current_prefix)
+            return selected
+        for key, item in value.items():
+            child_prefix = str(key) if key in {"today", "tomorrow"} else current_prefix
+            found = _find_interval(
+                item,
+                interval_uuid,
+                prefix_date=child_prefix,
+            )
             if found is not None:
                 return found
     elif isinstance(value, list):
         for item in value:
-            found = _find_interval(item, interval_uuid)
+            found = _find_interval(
+                item,
+                interval_uuid,
+                prefix_date=prefix_date,
+            )
             if found is not None:
                 return found
     return None
@@ -267,18 +285,32 @@ def normalize_delivery_intervals(raw: Any) -> dict[str, Any]:
     special: list[dict[str, Any]] = []
     for delivery_type in ("express", "superfast"):
         value = root.get(delivery_type)
+        if value is None:
+            value = root.get(f"{delivery_type}_delivery_time")
         if isinstance(value, dict):
-            special.append(
-                {
-                    "delivery_type": delivery_type.upper(),
-                    "delivery_time": sanitize_external_text(
-                        value.get("delivery_time"), max_length=100
-                    )
-                    or None,
-                    "delivery_price": _amount(value.get("delivery_price")),
-                    "available": bool(value.get("available", True)),
-                }
+            delivery_time = (
+                sanitize_external_text(value.get("delivery_time"), max_length=100)
+                or None
             )
+            delivery_price = _amount(value.get("delivery_price"))
+            available = bool(value.get("available", True))
+        elif value is not None:
+            delivery_time = sanitize_external_text(value, max_length=100) or None
+            numeric_time = _amount(value)
+            delivery_price = None
+            available = (
+                numeric_time > 0 if numeric_time is not None else bool(delivery_time)
+            )
+        else:
+            continue
+        special.append(
+            {
+                "delivery_type": delivery_type.upper(),
+                "delivery_time": delivery_time,
+                "delivery_price": delivery_price,
+                "available": available,
+            }
+        )
     return {
         "selection": _redact(root.get("selection")),
         "special": special,
@@ -1229,12 +1261,7 @@ class PyaterochkaClient:
                 if isinstance(live_selection, dict)
                 else str(live_raw.get("delivery_type") or "").upper()
             )
-            auto_delivery_is_active = bool(
-                live_raw.get("delivery_time") and not live_raw.get("interval_delivery")
-            )
-            if selected_type == normalized_type or (
-                normalized_type == "EXPRESS" and auto_delivery_is_active
-            ):
+            if selected_type == normalized_type:
                 result = normalize_cart(live_raw)
                 result["delivery_selection_source"] = "already_active"
                 return result
@@ -1252,17 +1279,15 @@ class PyaterochkaClient:
                 raise PyaterochkaConfigError(
                     "The selected interval is no longer available."
                 )
-            interval_delivery = {
-                key: selected.get(key)
-                for key in ("start", "end", "prefix_date")
-                if selected.get(key) is not None
-            }
+            required_fields = ("start", "end", "prefix_date")
+            missing_fields = [key for key in required_fields if not selected.get(key)]
+            if missing_fields:
+                raise PyaterochkaConfigError(
+                    "The selected interval response is missing its time or day prefix."
+                )
+            interval_delivery = {key: selected[key] for key in required_fields}
             body["interval_delivery"] = interval_delivery
-            endpoint_path = str(
-                (self.config.endpoints.get("order_update") or {}).get("path") or ""
-            )
-            if "/v7/" not in endpoint_path:
-                body["interval_uuid"] = interval_uuid
+            body["interval_uuid"] = interval_uuid
         raw = await self._request(
             "order_update",
             variables={"cart_id": cart_id},

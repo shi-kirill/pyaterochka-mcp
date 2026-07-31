@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from pyaterochka_mcp.client import current_cart_id, normalize_cart, trim_product
+from pyaterochka_mcp.client import (
+    current_cart_id,
+    normalize_cart,
+    normalize_delivery_intervals,
+    trim_product,
+)
 
 
 def test_trim_catalog_product_prefers_discount():
@@ -148,3 +153,30 @@ def test_normalize_amount_to_minimum_rounds_up_like_web_checkout():
     )
 
     assert cart["amount_to_minimum"] == 571
+
+
+def test_normalize_delivery_intervals_recognizes_current_express_schema():
+    normalized = normalize_delivery_intervals(
+        {
+            "express_delivery_time": 45,
+            "today": {
+                "afternoon": [
+                    {
+                        "uuid": "slot-1",
+                        "start": "2026-07-31T14:00:00+03:00",
+                        "end": "2026-07-31T16:00:00+03:00",
+                    }
+                ]
+            },
+        }
+    )
+
+    assert normalized["special"] == [
+        {
+            "delivery_type": "EXPRESS",
+            "delivery_time": "45",
+            "delivery_price": None,
+            "available": True,
+        }
+    ]
+    assert normalized["intervals"][0]["day"] == "today"
