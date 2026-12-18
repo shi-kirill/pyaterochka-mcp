@@ -1198,9 +1198,9 @@ class PyaterochkaClient:
         body: dict[str, Any] = {
             "address": address,
             "is_active": True,
-            "type": "DELIVERY",
+            "type": "delivery",
             "sap_code": store_id,
-            "replacement": "DELETE",
+            "replacement": "delete",
         }
         raw = await self._request(
             "cart_create",
@@ -1265,7 +1265,8 @@ class PyaterochkaClient:
                 result = normalize_cart(live_raw)
                 result["delivery_selection_source"] = "already_active"
                 return result
-        body: dict[str, Any] = {"delivery_type": normalized_type}
+        # The API accepts only lowercase enum values; uppercase is rejected with 422.
+        body: dict[str, Any] = {"delivery_type": normalized_type.lower()}
         if normalized_type == "INTERVAL":
             if not interval_uuid:
                 raise PyaterochkaConfigError(
