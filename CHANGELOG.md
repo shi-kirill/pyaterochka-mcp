@@ -15,6 +15,12 @@ versioning while it remains in alpha.
 - Assert the exact enum values in the cart creation and delivery selection
   regression tests.
 
+### Dependencies
+
+- Refresh `uv.lock` so the CI `pip-audit` step passes again: `mcp` 1.30.0,
+  `pyjwt` 2.15.1, `cryptography` 51.0.1, `certifi` 2026.11.20, `urllib3`
+  2.8.1, and the dev-only `filelock`, `msgpack`, `cachecontrol` and `pip`.
+
 ## 0.6.0a6 — 2026-07-31
 
 ### Delivery selection hotfix
