@@ -3,6 +3,24 @@
 All notable changes are documented here. The project follows semantic
 versioning while it remains in alpha.
 
+## Unreleased
+
+### Lowercase order enums
+
+- Send `type: "delivery"` and `replacement: "delete"` when creating a cart.
+  The current orders API rejects the uppercase values with HTTP 422, so
+  `add_to_cart` failed on an account without an open cart.
+- Send a lowercase `delivery_type` (`interval`, `express`, `superfast`) when
+  selecting delivery. The uppercase values are rejected with HTTP 422.
+- Assert the exact enum values in the cart creation and delivery selection
+  regression tests.
+
+### Dependencies
+
+- Refresh `uv.lock` so the CI `pip-audit` step passes again: `mcp` 1.30.0,
+  `pyjwt` 2.15.1, `cryptography` 51.0.1, `certifi` 2026.11.20, `urllib3`
+  2.8.1, and the dev-only `filelock`, `msgpack`, `cachecontrol` and `pip`.
+
 ## 0.6.0a6 — 2026-07-31
 
 ### Delivery selection hotfix

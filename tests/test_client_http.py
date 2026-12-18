@@ -868,7 +868,7 @@ async def test_select_interval_sends_complete_payload_for_v7_order_family():
 
     payload = json.loads(update_route.calls.last.request.content)
     assert payload == {
-        "delivery_type": "INTERVAL",
+        "delivery_type": "interval",
         "interval_uuid": "slot-1",
         "interval_delivery": {
             "prefix_date": "today",
@@ -909,7 +909,7 @@ async def test_express_does_not_treat_generic_delivery_time_as_active():
 
     assert update_route.call_count == 1
     assert json.loads(update_route.calls.last.request.content) == {
-        "delivery_type": "EXPRESS"
+        "delivery_type": "express"
     }
 
 
@@ -1268,6 +1268,9 @@ async def test_new_cart_includes_selected_profile_details_and_comments():
     assert cart_id == "cart-1"
     create_body = json.loads(create_route.calls.last.request.content)
     assert create_body["address"] == {"lat": 55.7, "lon": 37.6}
+    # The API rejects uppercase enum values with HTTP 422.
+    assert create_body["type"] == "delivery"
+    assert create_body["replacement"] == "delete"
     update_body = json.loads(update_route.calls.last.request.content)
     assert update_body["address"] == {
         "lat": 55.7,
